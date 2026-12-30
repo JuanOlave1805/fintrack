@@ -41,18 +41,21 @@ export default function HomeScreen() {
           'PRAGMA foreign_keys',
         );
         result.push({
-          label: 'Claves foráneas activadas (§5.6)',
+          label: 'Tus datos están protegidos',
           ok: fk?.foreign_keys === 1,
-          detail: `PRAGMA foreign_keys = ${fk?.foreign_keys ?? '?'}`,
+          detail:
+            fk?.foreign_keys === 1
+              ? 'las relaciones entre tablas están verificadas'
+              : 'las relaciones entre tablas no están activas',
         });
 
         const applied = await sqlite.getFirstAsync<{ count: number }>(
           'SELECT COUNT(*) AS count FROM __drizzle_migrations',
         );
         result.push({
-          label: 'Migración de esquema aplicada',
+          label: 'Estructura de datos al día',
           ok: (applied?.count ?? 0) >= 1,
-          detail: `drizzle: ${applied?.count ?? 0} migración(es) aplicada(s)`,
+          detail: `${applied?.count ?? 0} actualización(es) aplicada(s)`,
         });
 
         const previous = await db
@@ -73,18 +76,21 @@ export default function HomeScreen() {
         const stored = rows[0]?.value;
 
         result.push({
-          label: 'Escritura y lectura en SQLite',
+          label: 'Guardado verificado',
           ok: stored === now,
-          detail: stored === now ? 'valor guardado y leído correctamente' : 'el valor leído no coincide',
+          detail:
+            stored === now
+              ? 'escribir y leer funciona correctamente'
+              : 'el valor leído no coincide',
         });
 
         result.push({
-          label: 'Dato anterior conservado',
+          label: 'Tus datos se conservan',
           ok: true,
           detail:
             previous[0] !== undefined
               ? `última visita: ${formatDateTime(previous[0].value)}`
-              : 'primera ejecución (la próxima visita debe mostrar esta fecha)',
+              : 'primera ejecución: la próxima visita mostrará la fecha de hoy',
         });
 
         if (!cancelled) {
@@ -106,7 +112,7 @@ export default function HomeScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <ThemedText type="title">FinTrack</ThemedText>
-        <ThemedText type="small">E0 · verificación del canal y la base de datos</ThemedText>
+        <ThemedText type="small">Verificación inicial · funciona sin internet</ThemedText>
 
         <ThemedView type="backgroundElement" style={styles.card}>
           {failed !== null && (
@@ -128,9 +134,15 @@ export default function HomeScreen() {
           ))}
         </ThemedView>
 
+        {steps.length > 0 && steps.every((step) => step.ok) && (
+          <ThemedText type="smallBold" style={styles.allGood}>
+            ✓ Todo listo: la app está lista para funcionar
+          </ThemedText>
+        )}
+
         <ThemedText type="small" style={styles.hint}>
-          Cierra y reabre la app: la fecha de &quot;Dato anterior conservado&quot; debe aparecer
-          (prueba §10: los datos siguen).
+          Consejo: cierra y vuelve a abrir la app. En &quot;Tus datos se conservan&quot; debe
+          aparecer la fecha de tu visita anterior.
         </ThemedText>
       </SafeAreaView>
     </ThemedView>
@@ -159,6 +171,10 @@ const styles = StyleSheet.create({
   },
   error: {
     color: '#B00020',
+  },
+  allGood: {
+    textAlign: 'center',
+    paddingHorizontal: Spacing.four,
   },
   hint: {
     textAlign: 'center',
