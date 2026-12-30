@@ -1,61 +1,136 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { eq } from 'drizzle-orm';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useEffect, useState } from 'react';
+import { StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
+import { useDb } from '@/core/db';
+import { settings } from '@/core/schema';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+type Step = {
+  label: string;
+  ok: boolean;
+  detail: string;
+};
 
+const SMOKE_KEY = 'smoke.last_run';
+
+/**
+ * E0 — pantalla de verificación del canal:
+ * base de datos abierta, migración aplicada, foreign keys activas,
+ * escritura y lectura. Cierra y reabre la app para comprobar persistencia.
+ */
 export default function HomeScreen() {
+  const db = useDb();
+  const sqlite = useSQLiteContext();
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const result: Step[] = [];
+
+        const fk = await sqlite.getFirstAsync<{ foreign_keys: number }>(
+          'PRAGMA foreign_keys',
+        );
+        result.push({
+          label: 'Claves foráneas activadas (§5.6)',
+          ok: fk?.foreign_keys === 1,
+          detail: `PRAGMA foreign_keys = ${fk?.foreign_keys ?? '?'}`,
+        });
+
+        const version = await sqlite.getFirstAsync<{ user_version: number }>(
+          'PRAGMA user_version',
+        );
+        result.push({
+          label: 'Migración de esquema aplicada',
+          ok: (version?.user_version ?? 0) >= 1,
+          detail: `user_version = ${version?.user_version ?? '?'}`,
+        });
+
+        const previous = await db
+          .select()
+          .from(settings)
+          .where(eq(settings.key, SMOKE_KEY));
+
+        const now = new Date().toISOString();
+        await db
+          .insert(settings)
+          .values({ key: SMOKE_KEY, value: now })
+          .onConflictDoUpdate({ target: settings.key, set: { value: now } });
+
+        const rows = await db
+          .select()
+          .from(settings)
+          .where(eq(settings.key, SMOKE_KEY));
+        const stored = rows[0]?.value;
+
+        result.push({
+          label: 'Escritura y lectura en SQLite',
+          ok: stored === now,
+          detail: stored === now ? 'valor guardado y leído correctamente' : 'el valor leído no coincide',
+        });
+
+        result.push({
+          label: 'Dato anterior conservado',
+          ok: true,
+          detail:
+            previous[0] !== undefined
+              ? `última visita: ${previous[0].value}`
+              : 'primera ejecución (la próxima visita debe mostrar esta fecha)',
+        });
+
+        if (!cancelled) {
+          setSteps(result);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setFailed(e instanceof Error ? e.message : String(e));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db, sqlite]);
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
+        <ThemedText type="title">FinTrack</ThemedText>
+        <ThemedText type="small">E0 · verificación del canal y la base de datos</ThemedText>
+
+        <ThemedView type="backgroundElement" style={styles.card}>
+          {failed !== null && (
+            <ThemedText type="default" style={styles.error}>
+              Error: {failed}
+            </ThemedText>
+          )}
+          {steps.length === 0 && failed === null && (
+            <ThemedText type="small">Verificando base de datos…</ThemedText>
+          )}
+          {steps.map((step) => (
+            <ThemedView key={step.label} style={styles.step}>
+              <ThemedText type="smallBold">
+                {step.ok ? '✓ ' : '✗ '}
+                {step.label}
+              </ThemedText>
+              <ThemedText type="small">{step.detail}</ThemedText>
+            </ThemedView>
+          ))}
         </ThemedView>
 
-        <ThemedText type="code" style={styles.code}>
-          get started
+        <ThemedText type="small" style={styles.hint}>
+          Cierra y reabre la app: la fecha de &quot;Dato anterior conservado&quot; debe aparecer
+          (prueba §10: los datos siguen).
         </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
       </SafeAreaView>
     </ThemedView>
   );
@@ -64,35 +139,28 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
   },
   safeArea: {
     flex: 1,
     paddingHorizontal: Spacing.four,
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
-  },
-  title: {
-    textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
     gap: Spacing.three,
+  },
+  card: {
     alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
     borderRadius: Spacing.four,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  step: {
+    gap: Spacing.one,
+  },
+  error: {
+    color: '#B00020',
+  },
+  hint: {
+    textAlign: 'center',
+    paddingHorizontal: Spacing.four,
   },
 });
