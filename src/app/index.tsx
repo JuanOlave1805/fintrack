@@ -8,6 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useDb } from '@/core/db';
+import { formatDateTime } from '@/core/datetime';
 import { settings } from '@/core/schema';
 
 type Step = {
@@ -45,13 +46,13 @@ export default function HomeScreen() {
           detail: `PRAGMA foreign_keys = ${fk?.foreign_keys ?? '?'}`,
         });
 
-        const version = await sqlite.getFirstAsync<{ user_version: number }>(
-          'PRAGMA user_version',
+        const applied = await sqlite.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM __drizzle_migrations',
         );
         result.push({
           label: 'Migración de esquema aplicada',
-          ok: (version?.user_version ?? 0) >= 1,
-          detail: `user_version = ${version?.user_version ?? '?'}`,
+          ok: (applied?.count ?? 0) >= 1,
+          detail: `drizzle: ${applied?.count ?? 0} migración(es) aplicada(s)`,
         });
 
         const previous = await db
@@ -82,7 +83,7 @@ export default function HomeScreen() {
           ok: true,
           detail:
             previous[0] !== undefined
-              ? `última visita: ${previous[0].value}`
+              ? `última visita: ${formatDateTime(previous[0].value)}`
               : 'primera ejecución (la próxima visita debe mostrar esta fecha)',
         });
 
